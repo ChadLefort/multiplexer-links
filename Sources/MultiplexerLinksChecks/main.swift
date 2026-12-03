@@ -1,0 +1,258 @@
+import Foundation
+
+@testable import MultiplexerLinksCore
+
+// Command Line Tools ship without the Swift Testing macros or XCTest, so these
+// checks run as a plain executable: swift run MultiplexerLinksChecks.
+nonisolated(unsafe) var failures = 0
+nonisolated(unsafe) var currentCheck = ""
+
+func expect(_ condition: Bool, _ message: @autoclosure () -> String = "", line: Int = #line) {
+  if !condition {
+    failures += 1
+    print("FAIL \(currentCheck) (line \(line)) \(message())")
+  }
+}
+
+func expectEqual<T: Equatable>(_ actual: T, _ expected: T, line: Int = #line) {
+  expect(actual == expected, "\n  got:      \(actual)\n  expected: \(expected)", line: line)
+}
+
+func expectThrows(line: Int = #line, _ body: () throws -> Void) {
+  do {
+    try body()
+    expect(false, "expected an error", line: line)
+  } catch {}
+}
+
+func check(_ name: String, _ body: () throws -> Void) {
+  currentCheck = name
+  do { try body() } catch {
+    failures += 1
+    print("FAIL \(name): \(error)")
+  }
+}
+
+final class RecordingRunner: CommandRunner {
+  var calls: [[String]] = []
+  var environments: [[String: String]] = []
+  var outputs: [String: String] = [:]
+
+  func run(_ argv: [String], environment: [String: String]) throws -> Data {
+    calls.append(argv)
+    environments.append(environment)
+    let key = argv.dropFirst().prefix(2).joined(separator: " ")
+    return Data((outputs[key] ?? "").utf8)
+  }
+}
+
+struct Fixture {
+  let runner = RecordingRunner()
+  let directory: URL
+  let file: URL
+
+  init(name: String = "demo file.ts") throws {
+    let created = FileManager.default.temporaryDirectory.appending(path: "multiplexer-links-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: created, withIntermediateDirectories: true)
+    directory = created.resolvingSymlinksInPath()
+    file = directory.appending(path: name)
+    try Data("export {};".utf8).write(to: file)
+  }
+
+  func opener(_ config: Config = Config(remoteHosts: ["build-server": "devbox"])) -> Opener {
+    Opener(
+      config: config,
+      runner: runner,
+      tools: ToolLocator(overrides: ["rex": "/bin/rex", "herdr": "/bin/herdr", "tmux": "/bin/tmux"]),
+      localHostname: "laptop",
+      cacheDirectory: directory.appending(path: "cache")
+    )
+  }
+
+  func url(_ action: String, _ items: [String: String]) -> URL {
+    var components = URLComponents()
+    components.scheme = "multiplexer-links"
+    components.host = action
+    components.queryItems = items.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) }
+    return components.url!
+  }
+}
+
+check("opensNeovimInTheLinkedRexSession") {
+  let fixture = try Fixture()
+  let url = fixture.url("nvim", ["mux": "rex", "path": fixture.file.path, "line": "42", "session": "session:abc-1"])
+
+  try fixture.opener().handle(LinkRequest(url: url))
+
+  expectEqual(fixture.runner.calls, [[
+    "/bin/rex", "window", "new", "-s", "session:abc-1", "demo file.ts", "-c", fixture.directory.path,
+    "--interactive", "--", "nvim", "+42", "--", fixture.file.path,
+  ]])
+}
+
+check("routesRemoteRexLinksThroughTheRexHost") {
+  let fixture = try Fixture()
+  let url = fixture.url("nvim", [
+    "mux": "rex", "path": "/home/me/app/useConfig.ts", "host": "build-server", "session": "session:remote",
+  ])
+
+  try fixture.opener().handle(LinkRequest(url: url))
+
+  expectEqual(fixture.runner.calls, [[
+    "/bin/rex", "-S", "devbox", "window", "new", "-s", "session:remote", "useConfig.ts", "-c", "/home/me/app",
+    "--interactive", "--", "nvim", "--", "/home/me/app/useConfig.ts",
+  ]])
+}
+
+check("opensFinderFilesInTheSessionTheRexAppShows") {
+  let fixture = try Fixture()
+  fixture.runner.outputs["client ls"] = """
+    {"clients":[{"info":{"kind":"cli"}},{"info":{"kind":"app"},"session_ids":["session:shown"]}]}
+    """
+
+  try fixture.opener().openFile(fixture.file.path)
+
+  expectEqual(fixture.runner.calls.last, [
+    "/bin/rex", "window", "new", "-s", "session:shown", "demo file.ts", "-c", fixture.directory.path,
+    "--interactive", "--", "nvim", "--", fixture.file.path,
+  ])
+}
+
+check("opensHerdrTabsThenRunsNeovimInTheNewPane") {
+  let fixture = try Fixture()
+  fixture.runner.outputs["tab create"] = #"{"result":{"root_pane":{"pane_id":"w1:p10"}}}"#
+  let url = fixture.url("nvim", ["mux": "herdr", "path": fixture.file.path, "line": "7", "workspace": "w1"])
+
+  try fixture.opener().handle(LinkRequest(url: url))
+
+  expectEqual(fixture.runner.calls, [
+    ["/bin/herdr", "tab", "create", "--workspace", "w1", "--cwd", fixture.directory.path, "--label", "demo file.ts", "--focus"],
+    ["/bin/herdr", "pane", "run", "w1:p10", "nvim +7 -- '\(fixture.file.path)'"],
+  ])
+}
+
+check("routesRemoteHerdrLinksOverSSH") {
+  let fixture = try Fixture()
+  let url = fixture.url("nvim", ["mux": "herdr", "path": "/home/me/a.ts", "host": "build-server", "workspace": "wC"])
+
+  // The stub returns no pane ID, so the second step fails after the SSH call.
+  expectThrows { try fixture.opener().handle(LinkRequest(url: url)) }
+  expectEqual(fixture.runner.calls, [[
+    "/usr/bin/ssh", "devbox",
+    "$HOME/.local/bin/herdr tab create --workspace wC --cwd /home/me --label a.ts --focus",
+  ]])
+}
+
+check("opensTmuxWindowsBesideTheLinkedPane") {
+  let fixture = try Fixture()
+  let url = fixture.url("nvim", ["mux": "tmux", "path": fixture.file.path, "pane": "%3"])
+
+  try fixture.opener().handle(LinkRequest(url: url))
+
+  expectEqual(fixture.runner.calls, [[
+    "/bin/tmux", "new-window", "-a", "-t", "%3", "-c", fixture.directory.path, "-n", "demo file.ts",
+    "--", "nvim", "--", fixture.file.path,
+  ]])
+}
+
+check("usesTheConfiguredDefaultWithoutMux") {
+  let fixture = try Fixture()
+  let url = fixture.url("nvim", ["path": fixture.file.path])
+
+  try fixture.opener(Config(multiplexer: .tmux)).handle(LinkRequest(url: url))
+
+  expectEqual(fixture.runner.calls.first?.first, "/bin/tmux")
+}
+
+check("rejectsUnknownHosts") {
+  let fixture = try Fixture()
+  let url = fixture.url("nvim", ["path": "/etc/hosts", "host": "stranger"])
+
+  do {
+    try fixture.opener().handle(LinkRequest(url: url))
+    expect(false, "expected hostNotAllowed")
+  } catch {
+    expectEqual(error as? LinkError, .hostNotAllowed("stranger"))
+  }
+  expect(fixture.runner.calls.isEmpty)
+}
+
+check("rejectsUnsafeTargets") {
+  let cases: [[String: String]] = [
+    ["session": "a b"], ["pane": "3"], ["socket": "relative.sock"], ["workspace": "w1;rm"], ["mux": "screen"],
+  ]
+  for items in cases {
+    let fixture = try Fixture()
+    let url = fixture.url("nvim", items.merging(["path": fixture.file.path]) { $1 })
+
+    expectThrows { _ = try LinkRequest(url: url) }
+  }
+}
+
+check("refusesSocketsTheUserDoesNotOwn") {
+  let fixture = try Fixture()
+  let url = fixture.url("nvim", ["mux": "tmux", "path": fixture.file.path, "socket": fixture.file.path])
+
+  expectThrows { try fixture.opener().handle(LinkRequest(url: url)) }
+  expect(fixture.runner.calls.isEmpty)
+}
+
+check("opensLocalFilesWithTheDefaultApp") {
+  let fixture = try Fixture(name: "read me; $(x).md")
+
+  try fixture.opener().handle(LinkRequest(url: fixture.url("open", ["path": fixture.file.path])))
+
+  expectEqual(fixture.runner.calls, [["/usr/bin/open", fixture.file.path]])
+}
+
+check("copiesRemoteFilesBeforeOpeningThem") {
+  let fixture = try Fixture()
+  let url = fixture.url("image", ["path": "/tmp/remote image.png", "host": "build-server"])
+
+  try fixture.opener().handle(LinkRequest(url: url))
+
+  expectEqual(fixture.runner.calls.first, ["/usr/bin/ssh", "devbox", "cat -- '/tmp/remote image.png'"])
+  let opened = fixture.runner.calls.last?.last ?? ""
+  expect(opened.hasPrefix(fixture.directory.appending(path: "cache").path))
+  expect(opened.hasSuffix(".png"))
+}
+
+check("rejectsMissingLocalFiles") {
+  let fixture = try Fixture()
+  let url = fixture.url("open", ["path": fixture.directory.appending(path: "missing.md").path])
+
+  expectThrows { try fixture.opener().handle(LinkRequest(url: url)) }
+}
+
+check("autoPrefersARunningRex") {
+  let fixture = try Fixture()
+  fixture.runner.outputs["client ls"] = #"{"clients":[{"info":{"kind":"app"},"session_ids":["session:shown"]}]}"#
+
+  try fixture.opener(Config(multiplexer: .auto)).openFile(fixture.file.path)
+
+  expectEqual(fixture.runner.calls.first, ["/bin/rex", "--autostart=false", "ls", "--json"])
+  expectEqual(fixture.runner.calls.last?.first, "/bin/rex")
+}
+
+check("savesConfigAndKeepsOtherKeys") {
+  let fixture = try Fixture()
+  let url = fixture.directory.appending(path: "config.json")
+  try Data(#"{"note": "kept", "multiplexer": "rex"}"#.utf8).write(to: url)
+
+  try Config(multiplexer: .tmux, remoteHosts: ["Devbox": "devbox"]).save(to: url)
+
+  expectEqual(try Config.load(from: url), Config(multiplexer: .tmux, remoteHosts: ["devbox": "devbox"]))
+  let object = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any]
+  expectEqual(object?["note"] as? String, "kept")
+}
+
+check("rejectsUnknownSettings") {
+  let fixture = try Fixture()
+  let url = fixture.directory.appending(path: "config.json")
+  try Data(#"{"multiplexer": "screen"}"#.utf8).write(to: url)
+
+  expectThrows { _ = try Config.load(from: url) }
+}
+
+print(failures == 0 ? "All checks passed" : "\(failures) checks failed")
+exit(failures == 0 ? 0 : 1)

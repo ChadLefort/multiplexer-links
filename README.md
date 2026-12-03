@@ -37,6 +37,7 @@ the default multiplexer. For Rex, that's a new tab in the session the Rex app ha
 multiplexer-links://nvim?mux=rex&path=/abs/file.ts&line=42&host=mac&session=session:…
 multiplexer-links://nvim?mux=herdr&path=…&workspace=w1&socket=/path/herdr.sock
 multiplexer-links://nvim?mux=tmux&path=…&socket=/private/tmp/tmux-501/default&pane=%253
+multiplexer-links://nvim?mux=rex&path=/abs/project/&host=devbox&session=session:…
 multiplexer-links://open?path=/abs/README.md
 multiplexer-links://image?path=/abs/screenshot.png&host=devbox
 ```
@@ -46,6 +47,11 @@ multiplexer-links://image?path=/abs/screenshot.png&host=devbox
 | `rex` | `rex [-S host] window new -s SESSION NAME -c DIR --interactive -- nvim +LINE -- FILE` |
 | `herdr` | `herdr tab create … --focus`, then `herdr pane run PANE 'nvim …'` |
 | `tmux` | `tmux [-S socket] new-window -a -t PANE -c DIR -n NAME -- nvim +LINE -- FILE` |
+
+A Neovim link's `path` may name a directory. The new tab starts in that directory,
+takes its name and runs `nvim .` there, and `line` is ignored. Remote paths aren't
+checked, so a remote directory needs a trailing `/`. Local paths are checked, and a
+trailing `/` there must name a directory.
 
 Without `mux`, links open where files from Finder would.
 

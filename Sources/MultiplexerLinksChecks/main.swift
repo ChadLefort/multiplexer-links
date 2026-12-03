@@ -69,6 +69,12 @@ struct Fixture {
     )
   }
 
+  func directory(_ name: String) throws -> URL {
+    let directory = directory.appending(path: name)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    return directory
+  }
+
   func url(_ action: String, _ items: [String: String]) -> URL {
     var components = URLComponents()
     components.scheme = "multiplexer-links"
@@ -178,6 +184,68 @@ check("keepsTmuxFromRunningCommandsInPaths") {
   expectEqual(fixture.runner.calls, [[
     "/usr/bin/ssh", "devbox",
     "tmux new-window -a -t %3 -c '/home/me/##(touch pwned)' -n '##{pane_id}.ts' -- nvim -- '/home/me/#(touch pwned)/#{pane_id}.ts'",
+  ]])
+}
+
+check("opensLocalDirectoriesInNeovimFromThatDirectory") {
+  let fixture = try Fixture()
+  let directory = try fixture.directory("web app")
+  let url = fixture.url("nvim", ["mux": "rex", "path": directory.path, "line": "42", "session": "session:abc-1"])
+
+  try fixture.opener().handle(LinkRequest(url: url))
+
+  expectEqual(fixture.runner.calls, [[
+    "/bin/rex", "window", "new", "-s", "session:abc-1", "web app", "-c", directory.path,
+    "--interactive", "--", "nvim", ".",
+  ]])
+}
+
+check("readsATrailingSlashAsARemoteDirectory") {
+  let fixture = try Fixture()
+  let url = fixture.url("nvim", [
+    "mux": "rex", "path": "/srv/project/", "line": "9", "host": "build-server", "session": "session:remote",
+  ])
+
+  try fixture.opener().handle(LinkRequest(url: url))
+
+  expectEqual(fixture.runner.calls, [[
+    "/bin/rex", "-S", "devbox", "window", "new", "-s", "session:remote", "project", "-c", "/srv/project/",
+    "--interactive", "--", "nvim", ".",
+  ]])
+}
+
+check("refusesATrailingSlashOnALocalFile") {
+  let fixture = try Fixture()
+  let url = fixture.url("nvim", ["mux": "rex", "path": fixture.file.path + "/", "session": "session:abc-1"])
+
+  expectThrows { try fixture.opener().handle(LinkRequest(url: url)) }
+  expect(fixture.runner.calls.isEmpty)
+}
+
+check("keepsOptionShapedDirectoryNamesFromBecomingFlags") {
+  let fixture = try Fixture()
+  let directory = try fixture.directory("--focus=false")
+  let url = fixture.url("nvim", ["mux": "rex", "path": directory.path + "/", "session": "session:abc-1"])
+
+  try fixture.opener().handle(LinkRequest(url: url))
+
+  expectEqual(fixture.runner.calls, [[
+    "/bin/rex", "window", "new", "-s", "session:abc-1", "_-focus=false", "-c", directory.path,
+    "--interactive", "--", "nvim", ".",
+  ]])
+}
+
+check("keepsTmuxFromRunningCommandsInDirectoryPaths") {
+  let fixture = try Fixture()
+  let url = fixture.url("nvim", [
+    "mux": "tmux", "path": "/srv/#(touch pwned)/", "host": "build-server", "pane": "%3",
+  ])
+
+  try fixture.opener().handle(LinkRequest(url: url))
+
+  expectEqual(fixture.runner.calls, [[
+    "/usr/bin/ssh", "devbox",
+    "tmux new-window -a -t %3 -c '/srv/##(touch pwned)/' -n '##(touch pwned)' -- nvim .",
   ]])
 }
 

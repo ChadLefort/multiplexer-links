@@ -34,8 +34,8 @@ public struct Opener {
       return nil
     case .nvim:
       let multiplexer = request.multiplexer ?? defaultMultiplexer()
-      let path = try editorPath(request.path, remote: remote)
-      try openEditor(multiplexer, path: path, line: request.line, request: request, remote: remote)
+      let target = try editorTarget(request.path, remote: remote)
+      try openEditor(multiplexer, target: target, line: request.line, request: request, remote: remote)
       return multiplexer
     }
   }
@@ -45,7 +45,9 @@ public struct Opener {
   public func openFile(_ rawPath: String) throws -> Multiplexer {
     let path = try localFile(rawPath)
     let multiplexer = defaultMultiplexer()
-    try openEditor(multiplexer, path: path, line: nil, request: LinkRequest(action: .nvim, path: path), remote: nil)
+    try openEditor(
+      multiplexer, target: EditorTarget(path: path, isDirectory: false), line: nil,
+      request: LinkRequest(action: .nvim, path: path), remote: nil)
 
     return multiplexer
   }
@@ -92,35 +94,55 @@ public struct Opener {
     return target
   }
 
-  private func editorPath(_ raw: String, remote: String?) throws -> String {
-    guard remote != nil else { return try localFile(raw) }
-    guard raw.hasPrefix("/") else { throw LinkError.invalidValue("Remote links need an absolute path") }
-
-    return raw
+  private struct EditorTarget {
+    var path: String
+    var isDirectory: Bool
   }
 
-  private func localFile(_ raw: String) throws -> String {
+  /// Remote paths skip the existence check, so a trailing / is what marks a remote directory.
+  private func editorTarget(_ raw: String, remote: String?) throws -> EditorTarget {
+    guard remote != nil else { return try localTarget(raw) }
+    guard raw.hasPrefix("/") else { throw LinkError.invalidValue("Remote links need an absolute path") }
+
+    return EditorTarget(path: raw, isDirectory: raw.hasSuffix("/"))
+  }
+
+  private func localTarget(_ raw: String) throws -> EditorTarget {
     let path = URL(fileURLWithPath: (raw as NSString).expandingTildeInPath).standardizedFileURL
       .resolvingSymlinksInPath().path
     var isDirectory: ObjCBool = false
-    guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory), !isDirectory.boolValue
-    else {
-      throw LinkError.invalidValue("Not a file: \(path)")
+    guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) else {
+      throw LinkError.invalidValue("Not a file or directory: \(path)")
     }
+    if raw.hasSuffix("/") && !isDirectory.boolValue { throw LinkError.invalidValue("Not a directory: \(path)") }
 
-    return path
+    return EditorTarget(path: path, isDirectory: isDirectory.boolValue)
+  }
+
+  private func localFile(_ raw: String) throws -> String {
+    let target = try localTarget(raw)
+    guard !target.isDirectory else { throw LinkError.invalidValue("Not a file: \(target.path)") }
+
+    return target.path
   }
 
   // MARK: - Editors
 
   private func openEditor(
-    _ multiplexer: Multiplexer, path: String, line: Int?, request: LinkRequest, remote: String?
+    _ multiplexer: Multiplexer, target: EditorTarget, line: Int?, request: LinkRequest, remote: String?
   ) throws {
-    let directory = (path as NSString).deletingLastPathComponent
+    let path = target.path
     let name = tabName(path)
+    let directory: String
     var nvim = ["nvim"]
-    if let line { nvim.append("+\(line)") }
-    nvim += ["--", path]
+    if target.isDirectory {
+      directory = path
+      nvim.append(".")
+    } else {
+      directory = (path as NSString).deletingLastPathComponent
+      if let line { nvim.append("+\(line)") }
+      nvim += ["--", path]
+    }
 
     switch multiplexer {
     case .rex:
@@ -132,7 +154,7 @@ public struct Opener {
     }
   }
 
-  /// Rex reads a label before `--` as a flag when it starts with -, so a file named --focus=false would be one.
+  /// Rex reads a label before `--` as a flag when it starts with -, so a path named --focus=false would be one.
   private func tabName(_ path: String) -> String {
     let name = (path as NSString).lastPathComponent
     guard name.hasPrefix("-") else { return name }

@@ -80,13 +80,25 @@ public struct ToolLocator: Sendable {
   }
 }
 
-/// Quotes one word for a POSIX shell.
-func shellQuote(_ value: String) -> String {
-  if !value.isEmpty, value.allSatisfy({ $0.isLetter || $0.isNumber || "@%+=:,./_-".contains($0) }) {
-    return value
-  }
+private let bareBytes = Set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789@%+:,./_-".utf8)
 
-  return "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
+/// Quotes one word for sh, bash, zsh and fish. It works on bytes because a combining mark
+/// after ' would hide the quote from Character matching while the shell still sees it.
+/// fish reads \\ and \' as escapes inside single quotes, so both stay outside them.
+func shellQuote(_ value: String) -> String {
+  if !value.isEmpty, value.utf8.allSatisfy(bareBytes.contains) { return value }
+
+  var quoted: [UInt8] = [UInt8(ascii: "'")]
+  for byte in value.utf8 {
+    switch byte {
+    case UInt8(ascii: "'"): quoted += Array(#"'\''"#.utf8)
+    case UInt8(ascii: "\\"): quoted += Array(#"'\\'"#.utf8)
+    default: quoted.append(byte)
+    }
+  }
+  quoted.append(UInt8(ascii: "'"))
+
+  return String(decoding: quoted, as: UTF8.self)
 }
 
 func shellJoin(_ argv: [String]) -> String {

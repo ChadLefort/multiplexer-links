@@ -46,7 +46,7 @@ public struct Opener {
     let path = try localFile(rawPath)
     let multiplexer = defaultMultiplexer()
     try openEditor(
-      multiplexer, target: EditorTarget(path: path, isDirectory: false), line: nil,
+      multiplexer, target: try EditorTarget(path: path, isDirectory: false), line: nil,
       request: LinkRequest(action: .nvim, path: path), remote: nil)
 
     return multiplexer
@@ -97,6 +97,17 @@ public struct Opener {
   private struct EditorTarget {
     var path: String
     var isDirectory: Bool
+
+    /// Herdr types the Neovim command into a shell and passes control bytes through, so an
+    /// end of paste sequence or Ctrl-C in a path would escape it.
+    init(path: String, isDirectory: Bool) throws {
+      guard !path.unicodeScalars.contains(where: { $0.value < 0x20 || (0x7F...0x9F).contains($0.value) }) else {
+        throw LinkError.invalidValue("Paths can't contain control characters")
+      }
+
+      self.path = path
+      self.isDirectory = isDirectory
+    }
   }
 
   /// Remote paths skip the existence check, so a trailing / is what marks a remote directory.
@@ -104,7 +115,7 @@ public struct Opener {
     guard remote != nil else { return try localTarget(raw) }
     guard raw.hasPrefix("/") else { throw LinkError.invalidValue("Remote links need an absolute path") }
 
-    return EditorTarget(path: raw, isDirectory: raw.hasSuffix("/"))
+    return try EditorTarget(path: raw, isDirectory: raw.hasSuffix("/"))
   }
 
   private func localTarget(_ raw: String) throws -> EditorTarget {
@@ -116,7 +127,7 @@ public struct Opener {
     }
     if raw.hasSuffix("/") && !isDirectory.boolValue { throw LinkError.invalidValue("Not a directory: \(path)") }
 
-    return EditorTarget(path: path, isDirectory: isDirectory.boolValue)
+    return try EditorTarget(path: path, isDirectory: isDirectory.boolValue)
   }
 
   private func localFile(_ raw: String) throws -> String {
@@ -157,9 +168,9 @@ public struct Opener {
   /// Rex reads a label before `--` as a flag when it starts with -, so a path named --focus=false would be one.
   private func tabName(_ path: String) -> String {
     let name = (path as NSString).lastPathComponent
-    guard name.hasPrefix("-") else { return name }
+    guard name.utf8.first == UInt8(ascii: "-") else { return name }
 
-    return "_" + name.dropFirst()
+    return "_" + String(name.unicodeScalars.dropFirst())
   }
 
   private func openInRex(_ nvim: [String], name: String, directory: String, session: String?, remote: String?)
@@ -207,7 +218,7 @@ public struct Opener {
   ) throws {
     var create = ["tab", "create"]
     if let workspace = request.workspace { create += ["--workspace", workspace] }
-    create += ["--cwd", directory, "--label=\(name)", "--focus"]
+    create += ["--cwd", directory, "--label", name, "--focus"]
 
     let created = try runHerdr(create, socket: request.socket, remote: remote)
     let pane = try herdrPaneID(created)
@@ -217,9 +228,9 @@ public struct Opener {
   @discardableResult
   private func runHerdr(_ arguments: [String], socket: String?, remote: String?) throws -> Data {
     if let remote {
-      var command = ["$HOME/.local/bin/herdr"] + arguments.map(shellQuote)
-      if let socket { command.insert("HERDR_SOCKET_PATH=\(shellQuote(socket))", at: 0) }
-      return try runner.run(["/usr/bin/ssh", remote, command.joined(separator: " ")])
+      var command = (["$HOME/.local/bin/herdr"] + arguments.map(shellQuote)).joined(separator: " ")
+      if let socket { command = ownedRemoteSocketTest(socket) + "HERDR_SOCKET_PATH=\(shellQuote(socket)) " + command }
+      return try runner.run(["/usr/bin/ssh", remote, command])
     }
 
     let environment = try socket.map { ["HERDR_SOCKET_PATH": try ownedSocket($0)] } ?? [:]
@@ -261,14 +272,28 @@ public struct Opener {
     arguments += ["-c", tmuxLiteral(directory), "-n", tmuxLiteral(name), "--"] + nvim
 
     if let remote {
-      try runner.run(["/usr/bin/ssh", remote, shellJoin(["tmux"] + arguments)])
+      let test = request.socket.map(ownedRemoteSocketTest) ?? ""
+      try runner.run(["/usr/bin/ssh", remote, test + shellJoin(["tmux"] + arguments)])
     } else {
       try runner.run([try tools.path(for: "tmux")] + arguments)
     }
   }
 
+  /// Works on scalars because # after a Prepend scalar is part of its Character, yet tmux still reads it.
   private func tmuxLiteral(_ value: String) -> String {
-    value.replacing("#", with: "##")
+    var literal = String.UnicodeScalarView()
+    for scalar in value.unicodeScalars {
+      if scalar == "#" { literal.append(scalar) }
+      literal.append(scalar)
+    }
+
+    return String(literal)
+  }
+
+  /// The remote side of ownedSocket, so another account there can't hand a link its socket.
+  private func ownedRemoteSocketTest(_ socket: String) -> String {
+    let quoted = shellQuote(socket)
+    return "test -S \(quoted) -a -O \(quoted) && "
   }
 
   /// Only talk to sockets this user owns, since any app can send a link.

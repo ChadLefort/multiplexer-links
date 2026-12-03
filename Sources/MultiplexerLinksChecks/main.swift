@@ -132,7 +132,7 @@ check("opensHerdrTabsThenRunsNeovimInTheNewPane") {
   try fixture.opener().handle(LinkRequest(url: url))
 
   expectEqual(fixture.runner.calls, [
-    ["/bin/herdr", "tab", "create", "--workspace", "w1", "--cwd", fixture.directory.path, "--label=demo file.ts", "--focus"],
+    ["/bin/herdr", "tab", "create", "--workspace", "w1", "--cwd", fixture.directory.path, "--label", "demo file.ts", "--focus"],
     ["/bin/herdr", "pane", "run", "w1:p10", "nvim +7 -- '\(fixture.file.path)'"],
   ])
 }
@@ -145,7 +145,7 @@ check("routesRemoteHerdrLinksOverSSH") {
   expectThrows { try fixture.opener().handle(LinkRequest(url: url)) }
   expectEqual(fixture.runner.calls, [[
     "/usr/bin/ssh", "devbox",
-    "$HOME/.local/bin/herdr tab create --workspace wC --cwd /home/me --label=a.ts --focus",
+    "$HOME/.local/bin/herdr tab create --workspace wC --cwd /home/me --label a.ts --focus",
   ]])
 }
 
@@ -247,6 +247,110 @@ check("keepsTmuxFromRunningCommandsInDirectoryPaths") {
     "/usr/bin/ssh", "devbox",
     "tmux new-window -a -t %3 -c '/srv/##(touch pwned)/' -n '##(touch pwned)' -- nvim .",
   ]])
+}
+
+check("quotesShellWordsByteByByte") {
+  let words = [
+    "it'\u{301}; echo injected", "\u{0D4E};echo injected>out", #"a\b'c"#, "", "/srv/plain-file_1.ts",
+    "$HOME `echo injected` \"q\" *",
+  ]
+  for shell in ["/bin/sh", "/bin/bash", "/bin/zsh"] {
+    for word in words {
+      let output = try ProcessRunner().run([shell, "-c", "printf %s \(shellQuote(word))"])
+      expectEqual(String(decoding: output, as: UTF8.self), word)
+    }
+  }
+  // fish reads \\ and \' as escapes inside single quotes, so both stay outside them.
+  expectEqual(shellQuote(#"a\b'c"#), #"'a'\\'b'\''c'"#)
+}
+
+check("quotesRemoteFileCopiesWithCombiningMarks") {
+  let fixture = try Fixture()
+  let url = fixture.url("image", ["path": "/srv/it'\u{301}s.png", "host": "build-server"])
+
+  try fixture.opener().handle(LinkRequest(url: url))
+
+  expectEqual(fixture.runner.calls.first, ["/usr/bin/ssh", "devbox", "cat -- '/srv/it'\\''\u{301}s.png'"])
+}
+
+check("quotesTheNeovimCommandHerdrTypes") {
+  let fixture = try Fixture(name: "\u{0D4E};echo injected.ts")
+  fixture.runner.outputs["tab create"] = #"{"result":{"root_pane":{"pane_id":"w1:p10"}}}"#
+  let url = fixture.url("nvim", ["mux": "herdr", "path": fixture.file.path, "workspace": "w1"])
+
+  try fixture.opener().handle(LinkRequest(url: url))
+
+  expectEqual(fixture.runner.calls.last, ["/bin/herdr", "pane", "run", "w1:p10", "nvim -- '\(fixture.file.path)'"])
+}
+
+check("keepsTmuxFromRunningCommandsAfterPrependMarks") {
+  let fixture = try Fixture()
+  let url = fixture.url("nvim", [
+    "mux": "tmux", "path": "/srv/\u{0600}#(echo injected)/", "host": "build-server", "pane": "%3",
+  ])
+
+  try fixture.opener().handle(LinkRequest(url: url))
+
+  expectEqual(fixture.runner.calls, [[
+    "/usr/bin/ssh", "devbox",
+    "tmux new-window -a -t %3 -c '/srv/\u{0600}##(echo injected)/' -n '\u{0600}##(echo injected)' -- nvim .",
+  ]])
+}
+
+check("refusesControlCharactersInEditorPaths") {
+  for control in ["\u{1b}[201~", "\u{3}", "\u{7f}", "\u{85}"] {
+    for mux in Multiplexer.allCases {
+      let fixture = try Fixture()
+      let url = fixture.url("nvim", [
+        "mux": mux.rawValue, "path": "/srv/a\(control)b.ts", "host": "build-server", "session": "session:remote",
+        "workspace": "w1", "pane": "%3",
+      ])
+
+      expectThrows { try fixture.opener().handle(LinkRequest(url: url)) }
+      expect(fixture.runner.calls.isEmpty, "\(mux) ran \(fixture.runner.calls)")
+    }
+  }
+
+  let fixture = try Fixture(name: "a\u{1b}[201~b.ts")
+  expectThrows { try fixture.opener(Config(multiplexer: .herdr)).openFile(fixture.file.path) }
+  expect(fixture.runner.calls.isEmpty)
+}
+
+check("checksRemoteSocketsBelongToTheUser") {
+  let fixture = try Fixture()
+  let socket = "/tmp/tmux-1000/my sock"
+  let url = fixture.url("nvim", [
+    "mux": "tmux", "path": "/srv/a.ts", "host": "build-server", "pane": "%3", "socket": socket,
+  ])
+
+  try fixture.opener().handle(LinkRequest(url: url))
+
+  expectEqual(fixture.runner.calls, [[
+    "/usr/bin/ssh", "devbox",
+    "test -S '\(socket)' -a -O '\(socket)' && tmux -S '\(socket)' new-window -a -t %3 -c /srv -n a.ts -- nvim -- /srv/a.ts",
+  ]])
+}
+
+check("checksRemoteHerdrSocketsBelongToTheUser") {
+  let fixture = try Fixture()
+  let url = fixture.url("nvim", [
+    "mux": "herdr", "path": "/home/me/a.ts", "host": "build-server", "workspace": "wC", "socket": "/run/herdr.sock",
+  ])
+
+  expectThrows { try fixture.opener().handle(LinkRequest(url: url)) }
+  expectEqual(fixture.runner.calls, [[
+    "/usr/bin/ssh", "devbox",
+    "test -S /run/herdr.sock -a -O /run/herdr.sock && HERDR_SOCKET_PATH=/run/herdr.sock $HOME/.local/bin/herdr tab create --workspace wC --cwd /home/me --label a.ts --focus",
+  ]])
+}
+
+check("keepsDashesWithCombiningMarksFromBecomingFlags") {
+  let fixture = try Fixture(name: "-\u{301}focus=false")
+  let url = fixture.url("nvim", ["mux": "rex", "path": fixture.file.path, "session": "session:abc-1"])
+
+  try fixture.opener().handle(LinkRequest(url: url))
+
+  expectEqual(fixture.runner.calls.first?[5], "_\u{301}focus=false")
 }
 
 check("usesTheConfiguredDefaultWithoutMux") {

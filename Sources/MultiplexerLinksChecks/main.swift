@@ -126,7 +126,7 @@ check("opensHerdrTabsThenRunsNeovimInTheNewPane") {
   try fixture.opener().handle(LinkRequest(url: url))
 
   expectEqual(fixture.runner.calls, [
-    ["/bin/herdr", "tab", "create", "--workspace", "w1", "--cwd", fixture.directory.path, "--label", "demo file.ts", "--focus"],
+    ["/bin/herdr", "tab", "create", "--workspace", "w1", "--cwd", fixture.directory.path, "--label=demo file.ts", "--focus"],
     ["/bin/herdr", "pane", "run", "w1:p10", "nvim +7 -- '\(fixture.file.path)'"],
   ])
 }
@@ -139,7 +139,7 @@ check("routesRemoteHerdrLinksOverSSH") {
   expectThrows { try fixture.opener().handle(LinkRequest(url: url)) }
   expectEqual(fixture.runner.calls, [[
     "/usr/bin/ssh", "devbox",
-    "$HOME/.local/bin/herdr tab create --workspace wC --cwd /home/me --label a.ts --focus",
+    "$HOME/.local/bin/herdr tab create --workspace wC --cwd /home/me --label=a.ts --focus",
   ]])
 }
 
@@ -152,6 +152,32 @@ check("opensTmuxWindowsBesideTheLinkedPane") {
   expectEqual(fixture.runner.calls, [[
     "/bin/tmux", "new-window", "-a", "-t", "%3", "-c", fixture.directory.path, "-n", "demo file.ts",
     "--", "nvim", "--", fixture.file.path,
+  ]])
+}
+
+check("keepsOptionShapedFileNamesFromBecomingFlags") {
+  let fixture = try Fixture(name: "--focus=false")
+  let url = fixture.url("nvim", ["mux": "rex", "path": fixture.file.path, "session": "session:abc-1"])
+
+  try fixture.opener().handle(LinkRequest(url: url))
+
+  expectEqual(fixture.runner.calls, [[
+    "/bin/rex", "window", "new", "-s", "session:abc-1", "_-focus=false", "-c", fixture.directory.path,
+    "--interactive", "--", "nvim", "--", fixture.file.path,
+  ]])
+}
+
+check("keepsTmuxFromRunningCommandsInPaths") {
+  let fixture = try Fixture()
+  let url = fixture.url("nvim", [
+    "mux": "tmux", "path": "/home/me/#(touch pwned)/#{pane_id}.ts", "host": "build-server", "pane": "%3",
+  ])
+
+  try fixture.opener().handle(LinkRequest(url: url))
+
+  expectEqual(fixture.runner.calls, [[
+    "/usr/bin/ssh", "devbox",
+    "tmux new-window -a -t %3 -c '/home/me/##(touch pwned)' -n '##{pane_id}.ts' -- nvim -- '/home/me/#(touch pwned)/#{pane_id}.ts'",
   ]])
 }
 

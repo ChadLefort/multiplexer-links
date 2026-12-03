@@ -117,7 +117,7 @@ public struct Opener {
     _ multiplexer: Multiplexer, path: String, line: Int?, request: LinkRequest, remote: String?
   ) throws {
     let directory = (path as NSString).deletingLastPathComponent
-    let name = (path as NSString).lastPathComponent
+    let name = tabName(path)
     var nvim = ["nvim"]
     if let line { nvim.append("+\(line)") }
     nvim += ["--", path]
@@ -130,6 +130,14 @@ public struct Opener {
     case .tmux:
       try openInTmux(nvim, name: name, directory: directory, request: request, remote: remote)
     }
+  }
+
+  /// Rex reads a label before `--` as a flag when it starts with -, so a file named --focus=false would be one.
+  private func tabName(_ path: String) -> String {
+    let name = (path as NSString).lastPathComponent
+    guard name.hasPrefix("-") else { return name }
+
+    return "_" + name.dropFirst()
   }
 
   private func openInRex(_ nvim: [String], name: String, directory: String, session: String?, remote: String?)
@@ -177,7 +185,7 @@ public struct Opener {
   ) throws {
     var create = ["tab", "create"]
     if let workspace = request.workspace { create += ["--workspace", workspace] }
-    create += ["--cwd", directory, "--label", name, "--focus"]
+    create += ["--cwd", directory, "--label=\(name)", "--focus"]
 
     let created = try runHerdr(create, socket: request.socket, remote: remote)
     let pane = try herdrPaneID(created)
@@ -226,14 +234,19 @@ public struct Opener {
     } else if let session = request.session {
       arguments += ["-t", "\(session):"]
     }
-    // Several command words make tmux run nvim directly, without a shell.
-    arguments += ["-c", directory, "-n", name, "--"] + nvim
+    // Several command words make tmux run nvim directly, without a shell. tmux expands
+    // -c and -n as formats, where #(cmd) runs cmd, so ## keeps each # literal.
+    arguments += ["-c", tmuxLiteral(directory), "-n", tmuxLiteral(name), "--"] + nvim
 
     if let remote {
       try runner.run(["/usr/bin/ssh", remote, shellJoin(["tmux"] + arguments)])
     } else {
       try runner.run([try tools.path(for: "tmux")] + arguments)
     }
+  }
+
+  private func tmuxLiteral(_ value: String) -> String {
+    value.replacing("#", with: "##")
   }
 
   /// Only talk to sockets this user owns, since any app can send a link.

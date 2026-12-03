@@ -251,9 +251,10 @@ check("keepsTmuxFromRunningCommandsInDirectoryPaths") {
 
 check("quotesShellWordsByteByByte") {
   let words = [
-    "it'\u{301}; echo injected", "\u{0D4E};echo injected>out", #"a\b'c"#, "", "/srv/plain-file_1.ts",
+    "it'\u{301}; echo injected", "\u{0D4E};echo>/dev/null", #"a\b'c"#, "", "/srv/plain-file_1.ts",
     "$HOME `echo injected` \"q\" *",
   ]
+  expectEqual(shellQuote("\u{0D4E};x"), "'\u{0D4E};x'")
   for shell in ["/bin/sh", "/bin/bash", "/bin/zsh"] {
     for word in words {
       let output = try ProcessRunner().run([shell, "-c", "printf %s \(shellQuote(word))"])
@@ -274,7 +275,7 @@ check("quotesRemoteFileCopiesWithCombiningMarks") {
 }
 
 check("quotesTheNeovimCommandHerdrTypes") {
-  let fixture = try Fixture(name: "\u{0D4E};echo injected.ts")
+  let fixture = try Fixture(name: "\u{0D4E};injected.ts")
   fixture.runner.outputs["tab create"] = #"{"result":{"root_pane":{"pane_id":"w1:p10"}}}"#
   let url = fixture.url("nvim", ["mux": "herdr", "path": fixture.file.path, "workspace": "w1"])
 

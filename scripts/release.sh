@@ -7,7 +7,7 @@
 #
 # Then publish it, and copy dist/multiplexer-links.rb into the Homebrew tap:
 #
-#   gh release create v0.1.0 dist/*.zip dist/*.sha256 --title "Multiplexer Links 0.1.0" --notes "..."
+#   gh release create vVERSION dist/*.zip dist/*.sha256 --title "Multiplexer Links VERSION" --notes "..."
 
 set -eu
 

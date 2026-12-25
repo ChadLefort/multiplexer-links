@@ -72,7 +72,7 @@ printf '\e]8;;multiplexer-links://nvim?path=%s&line=42\e\\%s\e]8;;\e\\\n' "$PWD/
 | ----------- | ------------------------------------------------------------------------------------- |
 | `rex`       | `rex [-S host] window new -s SESSION NAME -c DIR --interactive -- nvim +LINE -- FILE` |
 | `herdr`     | `herdr tab create … --focus`, then `herdr pane run PANE 'nvim …'`                     |
-| `tmux`      | `tmux [-S socket] new-window -a -t PANE -c DIR -n NAME -- nvim +LINE -- FILE`         |
+| `tmux`      | `tmux [-S socket] new-window -a -t WINDOW -c DIR -n NAME -- nvim +LINE -- FILE`       |
 
 A `path` can be a directory. The new tab starts there and runs `nvim .`. The app checks that a local path exists. It can't check a remote one, so end a remote directory with `/`.
 

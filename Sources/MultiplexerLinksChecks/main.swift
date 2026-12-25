@@ -41,6 +41,8 @@ final class RecordingRunner: CommandRunner {
   func run(_ argv: [String], environment: [String: String]) throws -> Data {
     calls.append(argv)
     environments.append(environment)
+    if argv.contains(where: { $0.contains("display-message") }) { return Data("@7\n".utf8) }
+
     let key = argv.dropFirst().prefix(2).joined(separator: " ")
     return Data((outputs[key] ?? "").utf8)
   }
@@ -155,10 +157,34 @@ check("opensTmuxWindowsBesideTheLinkedPane") {
 
   try fixture.opener().handle(LinkRequest(url: url))
 
-  expectEqual(fixture.runner.calls, [[
-    "/bin/tmux", "new-window", "-a", "-t", "%3", "-c", fixture.directory.path, "-n", "demo file.ts",
+  expectEqual(fixture.runner.calls.last, [
+    "/bin/tmux", "new-window", "-a", "-t", "@7", "-c", fixture.directory.path, "-n", "demo file.ts",
     "--", "nvim", "--", fixture.file.path,
-  ]])
+  ])
+}
+
+check("opensAWindowInARealTmux") {
+  guard let tmux = try? ToolLocator().path(for: "tmux") else { return print("Skipped the real tmux: it isn't installed") }
+
+  let fixture = try Fixture()
+  // macOS keeps a socket's path under 104 characters, which its temporary folder nearly fills.
+  let socket = "/tmp/multiplexer-links-\(ProcessInfo.processInfo.processIdentifier).sock"
+  let run = { (arguments: [String]) in
+    String(decoding: try ProcessRunner().run([tmux, "-f", "/dev/null", "-S", socket] + arguments), as: UTF8.self)
+      .split(separator: "\n").map(String.init)
+  }
+  defer {
+    _ = try? run(["kill-server"])
+    try? FileManager.default.removeItem(atPath: socket)
+  }
+
+  let pane = try run(["new-session", "-d", "-s", "work", "-P", "-F", "#{pane_id}", "/bin/sh"])[0]
+  // Keeps the new window when Neovim isn't installed.
+  _ = try run(["set-option", "-g", "remain-on-exit", "on"])
+  let url = fixture.url("nvim", ["mux": "tmux", "path": fixture.file.path, "pane": pane, "socket": socket])
+  try Opener(config: Config(), localHostname: "laptop").handle(LinkRequest(url: url))
+
+  expectEqual(try run(["list-windows", "-F", "#{window_index} #{window_name}"]).last, "1 demo file.ts")
 }
 
 check("keepsOptionShapedFileNamesFromBecomingFlags") {
@@ -181,10 +207,10 @@ check("keepsTmuxFromRunningCommandsInPaths") {
 
   try fixture.opener().handle(LinkRequest(url: url))
 
-  expectEqual(fixture.runner.calls, [[
+  expectEqual(fixture.runner.calls.last, [
     "/usr/bin/ssh", "devbox",
-    "tmux new-window -a -t %3 -c '/home/me/##(touch pwned)' -n '##{pane_id}.ts' -- nvim -- '/home/me/#(touch pwned)/#{pane_id}.ts'",
-  ]])
+    "tmux new-window -a -t @7 -c '/home/me/##(touch pwned)' -n '##{pane_id}.ts' -- nvim -- '/home/me/#(touch pwned)/#{pane_id}.ts'",
+  ])
 }
 
 check("opensLocalDirectoriesInNeovimFromThatDirectory") {
@@ -243,10 +269,10 @@ check("keepsTmuxFromRunningCommandsInDirectoryPaths") {
 
   try fixture.opener().handle(LinkRequest(url: url))
 
-  expectEqual(fixture.runner.calls, [[
+  expectEqual(fixture.runner.calls.last, [
     "/usr/bin/ssh", "devbox",
-    "tmux new-window -a -t %3 -c '/srv/##(touch pwned)/' -n '##(touch pwned)' -- nvim .",
-  ]])
+    "tmux new-window -a -t @7 -c '/srv/##(touch pwned)/' -n '##(touch pwned)' -- nvim .",
+  ])
 }
 
 check("quotesShellWordsByteByByte") {
@@ -292,10 +318,10 @@ check("keepsTmuxFromRunningCommandsAfterPrependMarks") {
 
   try fixture.opener().handle(LinkRequest(url: url))
 
-  expectEqual(fixture.runner.calls, [[
+  expectEqual(fixture.runner.calls.last, [
     "/usr/bin/ssh", "devbox",
-    "tmux new-window -a -t %3 -c '/srv/\u{0600}##(echo injected)/' -n '\u{0600}##(echo injected)' -- nvim .",
-  ]])
+    "tmux new-window -a -t @7 -c '/srv/\u{0600}##(echo injected)/' -n '\u{0600}##(echo injected)' -- nvim .",
+  ])
 }
 
 check("refusesControlCharactersInEditorPaths") {
@@ -326,10 +352,10 @@ check("checksRemoteSocketsBelongToTheUser") {
 
   try fixture.opener().handle(LinkRequest(url: url))
 
-  expectEqual(fixture.runner.calls, [[
+  expectEqual(fixture.runner.calls.last, [
     "/usr/bin/ssh", "devbox",
-    "test -S '\(socket)' -a -O '\(socket)' && tmux -S '\(socket)' new-window -a -t %3 -c /srv -n a.ts -- nvim -- /srv/a.ts",
-  ]])
+    "test -S '\(socket)' -a -O '\(socket)' && tmux -S '\(socket)' new-window -a -t @7 -c /srv -n a.ts -- nvim -- /srv/a.ts",
+  ])
 }
 
 check("checksRemoteHerdrSocketsBelongToTheUser") {

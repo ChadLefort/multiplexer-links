@@ -3,7 +3,7 @@
 
 APP_NAME="Multiplexer Links.app"
 BUNDLE_ID="dev.visor.multiplexer-links"
-VERSION="0.1.0"
+VERSION="0.1.1"
 EXTENSIONS="ts tsx js jsx mjs cjs json jsonc yaml yml toml md mdx css scss sass less html htm xml sh bash zsh py rb go rs lua vue svelte"
 CUSTOM_EXTENSIONS="jsx cjs jsonc mdx scss sass less vue svelte"
 CONTENT_TYPES="com.microsoft.typescript com.netscape.javascript-source net.daringfireball.markdown org.golang.go-script org.lua.lua-source org.rust-lang.rust-script public.bash-script public.css public.html public.json public.mpeg-2-transport-stream public.python-script public.ruby-script public.shell-script public.toml public.xml public.yaml public.zsh-script"

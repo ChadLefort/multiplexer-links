@@ -260,24 +260,41 @@ public struct Opener {
   private func openInTmux(
     _ nvim: [String], name: String, directory: String, request: LinkRequest, remote: String?
   ) throws {
-    var arguments: [String] = []
-    if let socket = request.socket { arguments += ["-S", remote == nil ? try ownedSocket(socket) : socket] }
-    arguments.append("new-window")
+    var create = ["new-window"]
     if let pane = request.pane {
-      arguments += ["-a", "-t", pane]
+      create += ["-a", "-t", try tmuxWindow(of: pane, socket: request.socket, remote: remote)]
     } else if let session = request.session {
-      arguments += ["-t", "\(session):"]
+      create += ["-t", "\(session):"]
     }
     // Several command words make tmux run nvim directly, without a shell. tmux expands
     // -c and -n as formats, where #(cmd) runs cmd, so ## keeps each # literal.
-    arguments += ["-c", tmuxLiteral(directory), "-n", tmuxLiteral(name), "--"] + nvim
+    create += ["-c", tmuxLiteral(directory), "-n", tmuxLiteral(name), "--"] + nvim
 
-    if let remote {
-      let test = request.socket.map(ownedRemoteSocketTest) ?? ""
-      try runner.run(["/usr/bin/ssh", remote, test + shellJoin(["tmux"] + arguments)])
-    } else {
-      try runner.run([try tools.path(for: "tmux")] + arguments)
+    try runTmux(create, socket: request.socket, remote: remote)
+  }
+
+  /// new-window goes after a window, and refuses a pane.
+  private func tmuxWindow(of pane: String, socket: String?, remote: String?) throws -> String {
+    let shown = try runTmux(
+      ["display-message", "-p", "-t", pane, "#{window_id}"], socket: socket, remote: remote)
+    let window = String(decoding: shown, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+    guard window.wholeMatch(of: /@[0-9]+/) != nil else {
+      throw LinkError.commandFailed("tmux has no pane \(pane)")
     }
+
+    return window
+  }
+
+  @discardableResult
+  private func runTmux(_ arguments: [String], socket: String?, remote: String?) throws -> Data {
+    if let remote {
+      let test = socket.map(ownedRemoteSocketTest) ?? ""
+      let server = socket.map { ["-S", $0] } ?? []
+      return try runner.run(["/usr/bin/ssh", remote, test + shellJoin(["tmux"] + server + arguments)])
+    }
+
+    let server = try socket.map { ["-S", try ownedSocket($0)] } ?? []
+    return try runner.run([try tools.path(for: "tmux")] + server + arguments)
   }
 
   /// Works on scalars because # after a Prepend scalar is part of its Character, yet tmux still reads it.

@@ -63,8 +63,7 @@ public struct ToolLocator: Sendable {
   private static let candidates: [String: [String]] = [
     "rex": [
       "\(home)/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS/rex"
-    ],
-    "herdr": ["\(home)/development/herdr/target/release/herdr"],
+    ]
   ]
 
   public func path(for name: String) throws -> String {

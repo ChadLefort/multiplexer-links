@@ -1,6 +1,6 @@
 import Foundation
 
-/// Where links open. Pi's Pretty extension reads and writes the same setting.
+/// Where links open. Programs that write links may read and change the same setting.
 public enum LinkSetting: String, CaseIterable, Identifiable, Sendable {
   case auto
   case rex
@@ -23,11 +23,11 @@ public enum LinkSetting: String, CaseIterable, Identifiable, Sendable {
   public var detail: String {
     switch self {
     case .auto:
-      "Pi links open in the multiplexer Pi runs in. Files from Finder open in whichever is running: Rex, then tmux, then Herdr."
-    case .rex: "Pi links and files from Finder open in a new Rex tab."
-    case .herdr: "Pi links and files from Finder open in a new Herdr tab."
-    case .tmux: "Pi links and files from Finder open in a new tmux window."
-    case .off: "Pi writes plain file links. Files from Finder open in whichever multiplexer is running."
+      "Links open in the multiplexer they name. Other links, and files from Finder, open in whichever is running: Rex, then tmux, then Herdr."
+    case .rex: "Links that name no multiplexer, and files from Finder, open in a new Rex tab."
+    case .herdr: "Links that name no multiplexer, and files from Finder, open in a new Herdr tab."
+    case .tmux: "Links that name no multiplexer, and files from Finder, open in a new tmux window."
+    case .off: "Programs that check this setting write plain file links instead. Files from Finder open in whichever multiplexer is running."
     }
   }
 

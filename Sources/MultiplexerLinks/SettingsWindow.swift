@@ -44,7 +44,7 @@ final class SettingsWindow: NSWindow {
     let content = NSStackView(views: [
       Self.heading("Open links in"), picker, detail,
       Self.wrappingLabel(
-        "Pi's Pretty extension uses this setting too. Change it here or in Pi's /extension-settings.",
+        "Programs that write these links can read this setting, from ~/.config/multiplexer-links/config.json.",
         size: NSFont.smallSystemFontSize, color: .tertiaryLabelColor),
       Self.separator(),
       Self.heading("Remote hosts"),

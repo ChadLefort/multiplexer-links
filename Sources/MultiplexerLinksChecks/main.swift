@@ -404,6 +404,17 @@ check("opensLocalFilesWithTheDefaultApp") {
   expectEqual(fixture.runner.calls, [["/usr/bin/open", fixture.file.path]])
 }
 
+check("opensWhatMacOSWouldRunAsText") {
+  for name in ["go.command", "go.sh", "go.py", "go.terminal", "go.mobileconfig", "go.fileloc", "go.pkg", "go"] {
+    let fixture = try Fixture(name: name)
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fixture.file.path)
+
+    try fixture.opener().handle(LinkRequest(url: fixture.url("open", ["path": fixture.file.path])))
+
+    expectEqual(fixture.runner.calls, [["/usr/bin/open", "-t", fixture.file.path]])
+  }
+}
+
 check("copiesRemoteFilesBeforeOpeningThem") {
   let fixture = try Fixture()
   let url = fixture.url("image", ["path": "/tmp/remote image.png", "host": "build-server"])

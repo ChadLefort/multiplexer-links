@@ -11,7 +11,7 @@ public enum LinkAction: String, Sendable {
   case nvim
   /// Opens the file with its default macOS app.
   case open
-  /// Older Pretty links name image opens separately; they behave like `open`.
+  /// Older links name image opens separately; they behave like `open`.
   case image
 }
 

@@ -44,7 +44,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
   }
 
   func showSettings() {
-    // Read the file each time, since Pi may have changed it.
+    // Read the file each time, since another program may have changed it.
     let config: Config
     do {
       config = try Config.load()

@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import UniformTypeIdentifiers
 
 public struct Opener {
   public var config: Config
@@ -318,7 +319,18 @@ public struct Opener {
       path = try localFile(raw)
     }
 
-    try runner.run(["/usr/bin/open", path])
+    try runner.run(["/usr/bin/open"] + (isDocument(path) ? [] : ["-t"]) + [path])
+  }
+
+  /// Any web page can send a link, so only documents and images open in their own app. Everything else opens
+  /// as text, because Terminal runs a .command file, and a profile, installer or shortcut starts something too.
+  private func isDocument(_ path: String) -> Bool {
+    guard let type = try? URL(fileURLWithPath: path).resourceValues(forKeys: [.contentTypeKey]).contentType,
+      type.conforms(to: .content)
+    else { return false }
+
+    let launchers = [.script, .executable] + ["com.apple.mobileconfig", "com.apple.shortcut"].compactMap { UTType($0) }
+    return !launchers.contains { type.conforms(to: $0) }
   }
 
   private func copyRemoteFile(_ path: String, from remote: String) throws -> String {
